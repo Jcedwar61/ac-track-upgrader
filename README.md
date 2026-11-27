@@ -2,6 +2,16 @@
 
 A Windows app that modernises the graphics of every Assetto Corsa track on your PC. It also keeps each install's graphics packs up to date: Custom Shaders Patch, Pure and post-processing filters. Every change it makes can be undone.
 
+## Install
+
+1. Download `ACTrackUpgrader-Setup-<version>.exe` from [Releases](https://github.com/Jcedwar61/ac-track-upgrader/releases/latest).
+2. Run it. It installs for your user only and needs no admin rights. You get a Start menu entry and, if you tick the box, a desktop icon.
+3. **To uninstall,** use *Settings → Apps → AC Track Upgrader*, or *Uninstall AC Track Upgrader* in the Start menu. Uninstalling removes the app and its settings, but leaves your tracks as they are. To put them back first, use **Undo all** on the Tracks page and **Restore previous** on the Graphics packs page.
+
+**Requirements:** Windows 10 or 11 (64-bit), with Assetto Corsa and [Custom Shaders Patch](https://acstuff.club/patch/) installed. The app's window uses Microsoft Edge WebView2, which Windows 11 already includes.
+
+The installer isn't code-signed, so Windows SmartScreen may show "Windows protected your PC" the first time. Click *More info → Run anyway*. Each release lists the installer's SHA-256 checksum so you can check the download.
+
 ## Track upgrades
 
 The app reads each track's `.kn5` models and every Custom Shaders Patch (CSP) config that already applies to the track. That includes CSP's downloaded config, the track's own `ext_config.ini` and anything those include. It then adds only what's missing:
@@ -65,10 +75,14 @@ python upgrade.py "F:\Steam\steamapps\common\assettocorsa" --revert             
 
 ## Development
 
+You need Python 3.12 or newer, plus `pip install pywebview pyinstaller` and [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+
 ```powershell
-python tests\run_tests.py
-python -m PyInstaller --noconfirm --clean --windowed --name ACTrackUpgrader --icon app.ico --add-data "app.ico;." --add-data "ui;ui" --collect-all webview app.py
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer.iss
+powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-The installer is written to `installer-output\ACTrackUpgrader-Setup.exe`. It installs per user and needs no admin rights.
+The build script runs the tests, builds `dist\ACTrackUpgrader\ACTrackUpgrader.exe`, and then builds `installer-output\ACTrackUpgrader-Setup-<version>.exe` along with its `.sha256` file. The version comes from `VERSION` in `app.py`; keep `version_info.txt` in step with it.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
