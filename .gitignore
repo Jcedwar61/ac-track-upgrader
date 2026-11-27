@@ -1,0 +1,7 @@
+build/
+dist/
+installer-output/
+__pycache__/
+*.pyc
+upgrade-log-*.txt
+app-preview.png

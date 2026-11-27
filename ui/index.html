@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AC Track Upgrader</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="brand">
+      <img src="logo.png" alt="">
+      <div>
+        <div class="brand-name">Track Upgrader</div>
+        <div class="brand-sub">for Assetto Corsa</div>
+      </div>
+    </div>
+    <nav>
+      <button class="nav active" data-page="overview"><svg viewBox="0 0 24 24"><path d="M3 12l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg>Overview</button>
+      <button class="nav" data-page="tracks"><svg viewBox="0 0 24 24"><path d="M4 18c3-9 6 2 9-6s5-6 7-6"/><circle cx="4" cy="18" r="1.6"/><circle cx="20" cy="6" r="1.6"/></svg>Tracks <span class="nav-count" id="navTracks">0</span></button>
+      <button class="nav" data-page="packs"><svg viewBox="0 0 24 24"><path d="M12 2l9 5-9 5-9-5zM3 12l9 5 9-5M3 17l9 5 9-5"/></svg>Graphics packs <span class="nav-count" id="navPacks" hidden>!</span></button>
+      <button class="nav" data-page="libraries"><svg viewBox="0 0 24 24"><path d="M3 7h18v12H3zM3 7l2-3h6l2 3"/></svg>Libraries <span class="nav-count" id="navLibs">0</span></button>
+      <button class="nav" data-page="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>About</button>
+    </nav>
+    <div class="side-foot">
+      <div class="side-card">
+        <div class="pulse"></div>
+        <div>
+          <div class="side-card-t">Live reload</div>
+          <div class="side-card-s">Custom Shaders Patch applies changes while you're on track.</div>
+        </div>
+      </div>
+      <div class="ver">Version <span id="ver">2.0</span></div>
+    </div>
+  </aside>
+
+  <main>
+    <!-- Overview -->
+    <section class="page active" id="page-overview">
+      <div class="hero">
+        <div class="hero-glow"></div>
+        <div class="hero-body">
+          <div class="eyebrow">Graphics upgrade</div>
+          <h1>Make every track look current-gen.</h1>
+          <p>Track Upgrader reads each circuit's models and adds what's missing: 3D grass, rain, real foliage,
+            crowds, grandstands, floodlit billboards, LED screens, water, rocks, walls and more.
+            Hand-tuned configs are never overwritten, and everything can be undone.</p>
+          <div class="hero-actions">
+            <button class="btn primary lg" id="btnUpgradeAll"><svg viewBox="0 0 24 24"><path d="M12 3l2.4 5.6L20 11l-5.6 2.4L12 19l-2.4-5.6L4 11l5.6-2.4z"/></svg>Upgrade all tracks</button>
+            <button class="btn ghost lg" id="btnCommunity"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Get community configs</button>
+          </div>
+        </div>
+        <div class="ring-wrap">
+          <svg class="ring" viewBox="0 0 120 120">
+            <circle cx="60" cy="60" r="52" class="ring-bg"/>
+            <circle cx="60" cy="60" r="52" class="ring-fg" id="ringFg"/>
+          </svg>
+          <div class="ring-label"><div id="ringPct">0%</div><span>upgraded</span></div>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="stat-k">Tracks</div><div class="stat-v" id="sTracks">–</div><div class="stat-s" id="sLibs">–</div></div>
+        <div class="stat"><div class="stat-k">Upgraded</div><div class="stat-v accent" id="sUp">–</div><div class="stat-s">with modern graphics</div></div>
+        <div class="stat"><div class="stat-k">Ready to upgrade</div><div class="stat-v" id="sPending">–</div><div class="stat-s">not yet processed</div></div>
+        <div class="stat"><div class="stat-k">Built from scratch</div><div class="stat-v" id="sNew">–</div><div class="stat-s">tracks that had no config</div></div>
+      </div>
+
+      <div class="job card" id="jobCard" hidden>
+        <div class="job-top">
+          <div>
+            <div class="job-title" id="jobTitle">Upgrading tracks</div>
+            <div class="job-sub" id="jobSub">Starting…</div>
+          </div>
+          <button class="btn subtle" id="btnStop">Stop</button>
+        </div>
+        <div class="bar"><div class="bar-fill" id="jobBar"></div></div>
+      </div>
+
+      <div class="section-h">
+        <h2>What gets upgraded</h2>
+        <span class="muted">Applied per track, only where the track's own config doesn't already handle it</span>
+      </div>
+      <div class="features" id="features"></div>
+
+      <div class="section-h">
+        <h2>Activity</h2>
+        <button class="link" id="btnClearLog">Clear</button>
+      </div>
+      <div class="card log" id="log"><div class="empty-log">Nothing yet. Upgrades, undos and scans show up here.</div></div>
+    </section>
+
+    <!-- Tracks -->
+    <section class="page" id="page-tracks">
+      <header class="page-h">
+        <div>
+          <h1>Tracks</h1>
+          <p class="muted" id="tracksSub">Every track found in your libraries</p>
+        </div>
+        <div class="page-actions">
+          <button class="btn ghost" id="btnUndoAll"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg>Undo all</button>
+          <button class="btn primary" id="btnUpgradeAll2"><svg viewBox="0 0 24 24"><path d="M12 3l2.4 5.6L20 11l-5.6 2.4L12 19l-2.4-5.6L4 11l5.6-2.4z"/></svg>Upgrade all</button>
+        </div>
+      </header>
+      <div class="toolbar">
+        <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="q" placeholder="Search tracks" spellcheck="false"></div>
+        <div class="seg" id="seg">
+          <button class="on" data-f="all">All</button>
+          <button data-f="up">Upgraded</button>
+          <button data-f="todo">Not upgraded</button>
+          <button data-f="new">Built from scratch</button>
+        </div>
+        <div class="spacer"></div>
+        <div class="bulk" id="bulk" hidden>
+          <span id="selCount">0 selected</span>
+          <button class="btn primary sm" id="btnSelUp">Upgrade</button>
+          <button class="btn subtle sm" id="btnSelUndo">Undo</button>
+          <button class="btn subtle sm" id="btnSelClear">Clear</button>
+        </div>
+      </div>
+      <div class="table card">
+        <div class="thead">
+          <label class="chk"><input type="checkbox" id="chkAll"><span></span></label>
+          <div>Track</div><div>Status</div><div>Upgrades</div><div class="r">Actions</div>
+        </div>
+        <div class="tbody" id="tbody"></div>
+      </div>
+    </section>
+
+    <!-- Graphics packs -->
+    <section class="page" id="page-packs">
+      <header class="page-h">
+        <div>
+          <h1>Graphics packs</h1>
+          <p class="muted">Custom Shaders Patch, Pure, weather and filters: every install brought up to the best version on this PC.</p>
+        </div>
+        <div class="page-actions">
+          <button class="btn ghost" id="btnPacksRefresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>Check again</button>
+          <button class="btn primary" id="btnPacksAll"><svg viewBox="0 0 24 24"><path d="M12 3l2.4 5.6L20 11l-5.6 2.4L12 19l-2.4-5.6L4 11l5.6-2.4z"/></svg>Update all installs</button>
+        </div>
+      </header>
+      <div class="notice" id="packsNotice" hidden></div>
+      <div class="pack-grid" id="packGrid"></div>
+      <div class="section-h"><h2>Your installs</h2><span class="muted">Everything is backed up first. Restore puts an install back exactly as it was.</span></div>
+      <div class="libs" id="packInstalls"></div>
+    </section>
+
+    <!-- Libraries -->
+    <section class="page" id="page-libraries">
+      <header class="page-h">
+        <div>
+          <h1>Libraries</h1>
+          <p class="muted">Assetto Corsa installs on this PC. Every drive is scanned once a week, and whenever you click Scan PC.</p>
+        </div>
+        <div class="page-actions">
+          <button class="btn ghost" id="btnAdd"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add folder</button>
+          <button class="btn primary" id="btnScan"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span>Scan PC</span></button>
+        </div>
+      </header>
+      <div class="scan card" id="scanCard" hidden>
+        <div class="spinner"></div>
+        <div><div class="scan-t">Scanning every drive</div><div class="scan-p" id="scanPath">Starting…</div></div>
+      </div>
+      <div class="libs" id="libs"></div>
+    </section>
+
+    <!-- About -->
+    <section class="page" id="page-about">
+      <header class="page-h"><div><h1>About</h1><p class="muted">How Track Upgrader keeps your tracks safe</p></div></header>
+      <div class="about-grid">
+        <div class="card about">
+          <h3>Never overwrites</h3>
+          <p>Each track's own config is read first, along with CSP's downloaded config and anything it includes. Only materials nobody configured get touched.</p>
+        </div>
+        <div class="card about">
+          <h3>Fully reversible</h3>
+          <p>Changes go in one marked block at the end of the track's <code>extension\ext_config.ini</code>. Everything outside that block is left alone, including later mod updates and your own edits. Undo removes only the block, and Undo all does it for every track.</p>
+        </div>
+        <div class="card about">
+          <h3>Safe to repeat</h3>
+          <p>Run it again after installing new tracks. The block is replaced, never stacked.</p>
+        </div>
+        <div class="card about">
+          <h3>Requires Custom Shaders Patch</h3>
+          <p>The upgrades are CSP features. Install or update CSP in Content Manager under Settings → Custom Shaders Patch.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Preview modal -->
+<div class="modal" id="modal" hidden>
+  <div class="modal-card">
+    <div class="modal-h">
+      <div>
+        <div class="modal-t" id="mTitle">Preview</div>
+        <div class="modal-s" id="mSub"></div>
+      </div>
+      <button class="icon-btn" id="mClose" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="chips" id="mChips"></div>
+    <pre class="code" id="mCode"></pre>
+    <div class="modal-f">
+      <button class="btn subtle" id="mOpen">Open config file</button>
+      <div class="spacer"></div>
+      <button class="btn ghost" id="mCancel">Close</button>
+      <button class="btn primary" id="mApply">Apply upgrade</button>
+    </div>
+  </div>
+</div>
+
+<!-- Confirm -->
+<div class="modal" id="confirm" hidden>
+  <div class="modal-card small">
+    <div class="modal-t" id="cTitle">Are you sure?</div>
+    <p class="muted" id="cText"></p>
+    <div class="modal-f">
+      <div class="spacer"></div>
+      <button class="btn ghost" id="cNo">Cancel</button>
+      <button class="btn danger" id="cYes">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+<script src="app.js"></script>
+</body>
+</html>
