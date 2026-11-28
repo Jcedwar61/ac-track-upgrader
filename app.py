@@ -12,7 +12,7 @@ import packs
 import upgrade as up
 
 APP = "AC Track Upgrader"
-VERSION = "2.4"
+VERSION = "2.5"
 DATA_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "ACTrackUpgrader")
 SETTINGS = os.path.join(DATA_DIR, "settings.json")
 
@@ -176,22 +176,27 @@ class Api:
     def version(self):
         return VERSION
 
+    def _track_row(self, ac, t, community=None):
+        st = up.track_state(ac, t)
+        has_cfg = up.has_any_config(ac, t)
+        if st == "new" and has_cfg:
+            st = "upgraded"  # CSP's own config exists; we only added a local file
+        if community is None:
+            community = up._load_community(ac)
+        return {
+            "id": ac + "|" + t, "ac": ac, "tid": t, "lib": library_label(ac),
+            "config": has_cfg, "state": st,
+            "upgrades": up.applied_summary(ac, t) if st else [],
+            "community": t in community,
+            "last": self._last.get(ac + "|" + t, ""),
+        }
+
     def state(self):
         tracks = []
-        community = {ac: up._load_community(ac) for ac in self._installs}
         for ac in self._installs:
+            community = up._load_community(ac)
             for t in up.list_tracks(ac):
-                st = up.track_state(ac, t)
-                has_cfg = up.has_any_config(ac, t)
-                if st == "new" and has_cfg:
-                    st = "upgraded"  # CSP's own config exists; we only added a local file
-                tracks.append({
-                    "id": ac + "|" + t, "ac": ac, "tid": t, "lib": library_label(ac),
-                    "config": has_cfg, "state": st,
-                    "upgrades": up.applied_summary(ac, t) if st else [],
-                    "community": t in community.get(ac, {}),
-                    "last": self._last.get(ac + "|" + t, ""),
-                })
+                tracks.append(self._track_row(ac, t, community))
         installs = [{"path": p, "lib": library_label(p),
                      "tracks": sum(1 for x in tracks if x["ac"] == p),
                      "upgraded": sum(1 for x in tracks if x["ac"] == p and x["state"])}
@@ -246,32 +251,40 @@ class Api:
         return True
 
     # -- jobs
-    def run(self, job, ids):
+    def run(self, job, ids, force=False):
+        """Start a track job. Returns quickly; progress arrives as events.
+        force=True re-processes tracks even if they haven't changed."""
         if self._busy:
             return False
         if job not in ("apply", "revert", "community"):
             return False
+        known = {}
+        for ac in self._installs:
+            known[os.path.normcase(os.path.realpath(ac))] = (ac, set(up.list_tracks(ac)))
         rows = []
         for i in ids:
             ac, _, tid = i.partition("|")
-            if any(same(ac, q) for q in self._installs) and tid in up.list_tracks(ac):
-                rows.append((ac, tid))
+            hit = known.get(os.path.normcase(os.path.realpath(ac)))
+            if hit and tid in hit[1]:
+                rows.append((hit[0], tid))
         if not rows:
             return False
         self._busy = True
         self._cancel.clear()
-        threading.Thread(target=self._worker, args=(job, rows), daemon=True).start()
+        threading.Thread(target=self._worker, args=(job, rows, force), daemon=True).start()
         return True
 
     def stop(self):
         self._cancel.set()
         return True
 
-    def _worker(self, job, rows):
+    def _worker(self, job, rows, force=False):
         counts = {}
         index = None
+        caches = {}
         try:
             if job == "community":
+                self._emit("job", status="start", job=job, total=len(rows))
                 self._emit("job", status="log", text="Checking CSP's community config library…")
                 try:
                     index = up.community_index()
@@ -283,20 +296,26 @@ class Api:
             self._emit("job", status="start", job=job, total=total)
             for i, (ac, tid) in enumerate(rows):
                 if self._cancel.is_set():
-                    self._emit("job", status="log", text="Stopped.")
+                    self._emit("job", status="log", text="Stopped after %d of %d tracks." % (i, total))
+                    counts["stopped"] = 1
                     break
                 self._emit("job", status="progress", done=i, total=total, track=tid)
+                cache = caches.get(ac)
+                if cache is None and job in ("apply", "revert"):
+                    cache = caches[ac] = up.load_fingerprints(ac)
                 try:
                     if job == "apply":
-                        r = up.apply(ac, tid)
-                        if not r["ok"]:
+                        r = up.apply(ac, tid, cache=cache, force=force)
+                        if r.get("skipped"):
+                            msg, k = "", "already up to date"
+                        elif not r["ok"]:
                             msg, k = "Models can't be read (protected track)", "unreadable"
                         elif r["did"]:
                             msg, k = "Added " + ", ".join(r["did"]), "upgraded"
                         else:
                             msg, k = "Already complete", "complete"
                     elif job == "revert":
-                        res = up.revert_track(ac, tid)
+                        res = up.revert_track(ac, tid, cache=cache)
                         msg = {"removed": "Removed generated config",
                                "restored": "Original config restored",
                                "stripped": "Upgrade removed",
@@ -312,8 +331,19 @@ class Api:
                 if msg:
                     self._last[ac + "|" + tid] = msg
                     self._emit("job", status="log", text="%s: %s" % (tid, msg))
+                    try:
+                        self._emit("track", row=self._track_row(ac, tid))
+                    except Exception:  # noqa: BLE001
+                        pass
+                if cache is not None and i % 25 == 24:
+                    up.save_fingerprints(ac, cache)
             self._emit("job", status="progress", done=total, total=total, track="")
         finally:
+            for ac, cache in caches.items():
+                try:
+                    up.save_fingerprints(ac, cache)
+                except OSError:
+                    pass
             self._busy = False
             self._emit("job", status="done", job=job, counts=counts)
 

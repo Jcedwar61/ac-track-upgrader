@@ -36,6 +36,19 @@
   </aside>
 
   <main>
+    <div class="jobbar" id="jobCard" hidden>
+      <div class="job card">
+        <div class="job-top">
+          <div class="spinner"></div>
+          <div style="flex:1;min-width:0">
+            <div class="job-title" id="jobTitle">Upgrading tracks</div>
+            <div class="job-sub" id="jobSub">Starting…</div>
+          </div>
+          <button class="btn subtle" id="btnStop">Stop</button>
+        </div>
+        <div class="bar"><div class="bar-fill" id="jobBar"></div></div>
+      </div>
+    </div>
     <!-- Overview -->
     <section class="page active" id="page-overview">
       <div class="hero">
@@ -65,17 +78,6 @@
         <div class="stat"><div class="stat-k">Upgraded</div><div class="stat-v accent" id="sUp">–</div><div class="stat-s">with modern graphics</div></div>
         <div class="stat"><div class="stat-k">Ready to upgrade</div><div class="stat-v" id="sPending">–</div><div class="stat-s">not yet processed</div></div>
         <div class="stat"><div class="stat-k">Built from scratch</div><div class="stat-v" id="sNew">–</div><div class="stat-s">tracks that had no config</div></div>
-      </div>
-
-      <div class="job card" id="jobCard" hidden>
-        <div class="job-top">
-          <div>
-            <div class="job-title" id="jobTitle">Upgrading tracks</div>
-            <div class="job-sub" id="jobSub">Starting…</div>
-          </div>
-          <button class="btn subtle" id="btnStop">Stop</button>
-        </div>
-        <div class="bar"><div class="bar-fill" id="jobBar"></div></div>
       </div>
 
       <div class="section-h">

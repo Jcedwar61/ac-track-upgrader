@@ -150,6 +150,23 @@ def community_configs_are_undone():
         assert not os.listdir(cfg)
 
 
+@test
+def unchanged_tracks_are_skipped_changed_ones_are_not():
+    with Tmp() as ac:
+        tdir = os.path.join(ac, "content", "tracks", "t1")
+        write(os.path.join(tdir, "t1.kn5"), "not really a model")
+        cache = {"t1": u.fingerprint(ac, "t1")}
+        assert u.apply(ac, "t1", cache=cache).get("skipped")
+        # a config change, a model change or force all mean: do it again
+        write(os.path.join(ac, "extension", "config", "tracks", "t1.ini"), "[GRASS_FX]\n")
+        assert u.fingerprint(ac, "t1") != cache["t1"]
+        cache["t1"] = u.fingerprint(ac, "t1")
+        write(os.path.join(tdir, "t1.kn5"), "a newer, bigger model file")
+        assert u.fingerprint(ac, "t1") != cache["t1"]
+        cache["t1"] = u.fingerprint(ac, "t1")
+        assert not u.apply(ac, "t1", cache=cache, force=True).get("skipped")
+
+
 # ---------------------------------------------------------------- graphics packs
 
 def make_ac(root, name, csp, build, pure, extra):

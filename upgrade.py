@@ -748,15 +748,70 @@ def analyze(ac_root, tid):
     return {"ok": True, "did": did, "block": block, "errors": errors}
 
 
-def apply(ac_root, tid):
+# Bump when classification or generated settings change, so every track is
+# processed again on the next "Upgrade all".
+RULES_VERSION = "2.5"
+
+
+def fingerprint(ac_root, tid):
+    """Changes when the track's models, the configs that apply to it, or this
+    tool's rules change. Cheap: file sizes/dates and small config files only."""
+    import hashlib
+    h = hashlib.sha1(RULES_VERSION.encode())
+    tdir = os.path.join(ac_root, "content", "tracks", tid)
+    for p in kn5_files(tdir, tid):
+        st = os.stat(p)
+        h.update(("%s|%d|%d\n" % (os.path.basename(p).lower(), st.st_size, st.st_mtime_ns)).encode())
+    h.update(existing_config(ac_root, tid, local_ini_path(ac_root, tid)).encode("utf-8", "replace"))
+    return h.hexdigest()
+
+
+def _fp_path(ac_root):
+    return os.path.join(ac_root, STATE_DIR, "fingerprints.json")
+
+
+def load_fingerprints(ac_root):
+    import json
+    try:
+        with open(_fp_path(ac_root), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_fingerprints(ac_root, data):
+    import json
+    os.makedirs(os.path.dirname(_fp_path(ac_root)), exist_ok=True)
+    tmp = _fp_path(ac_root) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(tmp, _fp_path(ac_root))
+
+
+def apply(ac_root, tid, cache=None, force=False):
+    """Upgrade one track. With a fingerprint cache and force=False, a track
+    that hasn't changed since it was last processed is skipped."""
+    if cache is not None and not force:
+        try:
+            if cache.get(tid) == fingerprint(ac_root, tid):
+                return {"ok": True, "did": [], "block": "", "errors": [], "skipped": True}
+        except OSError:
+            pass
     r = analyze(ac_root, tid)
     if r["ok"] and r["did"]:
         write_block(local_ini_path(ac_root, tid), r["block"])
+    if cache is not None:
+        try:
+            cache[tid] = fingerprint(ac_root, tid)
+        except OSError:
+            cache.pop(tid, None)
     return r
 
 
-def revert_track(ac_root, tid):
+def revert_track(ac_root, tid, cache=None):
     """Undo our block and any community config this app downloaded for the track."""
+    if cache is not None:
+        cache.pop(tid, None)
     res = revert(local_ini_path(ac_root, tid))
     removed = remove_community(ac_root, tid)
     if removed and not res:

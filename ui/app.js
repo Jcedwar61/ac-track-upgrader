@@ -129,13 +129,7 @@ function visibleTracks() {
   });
 }
 
-function renderTracks() {
-  const rows = visibleTracks();
-  const body = $("#tbody");
-  if (!rows.length) {
-    body.innerHTML = `<div class="empty">${S.tracks.length ? "No tracks match this filter." : "No tracks yet. Add a library or scan your PC."}</div>`;
-  } else {
-    body.innerHTML = rows.map(x => {
+function rowHtml(x) {
       const st = x.state === "new" ? `<span class="pill new">Built from scratch</span>`
         : x.state ? `<span class="pill up">Upgraded</span>` : `<span class="pill todo">Not upgraded</span>`;
       const ups = (x.upgrades || []);
@@ -154,7 +148,15 @@ function renderTracks() {
           <button class="icon-btn" data-a="folder" title="Open track folder"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg></button>
         </div>
       </div>`;
-    }).join("");
+}
+
+function renderTracks() {
+  const rows = visibleTracks();
+  const body = $("#tbody");
+  if (!rows.length) {
+    body.innerHTML = `<div class="empty">${S.tracks.length ? "No tracks match this filter." : "No tracks yet. Add a library or scan your PC."}</div>`;
+  } else {
+    body.innerHTML = rows.map(rowHtml).join("");
   }
   const vis = rows.map(r => r.id);
   $("#chkAll").checked = vis.length > 0 && vis.every(id => selected.has(id));
@@ -204,7 +206,7 @@ $("#tbody").addEventListener("click", e => {
     if (btn.disabled) return;
     const a = btn.dataset.a;
     if (a === "preview") openPreview(x);
-    if (a === "apply") startJob("apply", [id]);
+    if (a === "apply") startJob("apply", [id], true);
     if (a === "undo") startJob("revert", [id]);
     if (a === "folder") api.open_track(x.ac, x.tid);
     return;
@@ -250,20 +252,31 @@ $("#btnUndoAll").onclick = () => {
 $("#btnStop").onclick = () => api.stop();
 $("#btnClearLog").onclick = () => { $("#log").innerHTML = `<div class="empty-log">Nothing yet.</div>`; };
 
-async function startJob(kind, ids) {
+async function startJob(kind, ids, force = false) {
   if (!ids.length) return;
+  if (S.busy) { toast("Already working", "Wait for the current job to finish, or press Stop.", true); return; }
   if (kind === "revert" && ids.length > 1) {
     const ok = await confirmBox("Undo upgrades?", `Remove this app's changes from ${ids.length} tracks. Everything else in their configs stays as it is, and tracks this app built from scratch go back to having no config.`, "Undo upgrades");
     if (!ok) return;
   }
-  const started = await api.run(kind, ids);
-  if (!started) toast("Already working", "Wait for the current job to finish.", true);
+  showJob(JOB_TITLE[kind] || "Working", `Preparing ${ids.length} track${ids.length === 1 ? "" : "s"}…`);
+  const started = await api.run(kind, ids, force);
+  if (!started) { hideJob(); toast("Couldn't start", "Another job is running, or those tracks are no longer there.", true); }
 }
+
+function showJob(title, sub) {
+  setBusy(true);
+  $("#jobCard").hidden = false;
+  $("#jobTitle").textContent = title;
+  $("#jobSub").textContent = sub;
+  $("#jobBar").style.width = "0";
+}
+function hideJob() { setBusy(false); $("#jobCard").hidden = true; }
 
 function setBusy(b) {
   S.busy = b;
   ["#btnUpgradeAll", "#btnUpgradeAll2", "#btnUndoAll", "#btnCommunity", "#btnSelUp", "#btnSelUndo"].forEach(s => $(s).disabled = b);
-  $("#jobCard").hidden = !b && !$("#jobCard").dataset.keep;
+  if (!b) $("#jobCard").hidden = true;
 }
 
 const JOB_TITLE = { apply: "Upgrading tracks", revert: "Undoing upgrades", community: "Installing community configs", sync: "Updating graphics packs", restore: "Restoring graphics packs" };
@@ -271,19 +284,14 @@ window.onEvent = ev => {
   if (ev.kind === "job") {
     if (ev.status === "start") {
       jobKind = ev.job;
-      setBusy(true);
-      $("#jobCard").hidden = false;
-      $("#jobTitle").textContent = JOB_TITLE[ev.job] || "Working";
-      $("#jobBar").style.width = "0";
-      $("#jobSub").textContent = `0 of ${ev.total}`;
+      showJob(JOB_TITLE[ev.job] || "Working", `0 of ${ev.total}`);
     } else if (ev.status === "progress") {
       $("#jobBar").style.width = (ev.total ? ev.done / ev.total * 100 : 100) + "%";
-      $("#jobSub").textContent = ev.track ? `${ev.done + 1} of ${ev.total} · ${ev.track}` : `${ev.done} of ${ev.total}`;
+      $("#jobSub").textContent = ev.track ? `${(ev.done + 1).toLocaleString()} of ${ev.total.toLocaleString()} · ${ev.track}` : `${ev.done.toLocaleString()} of ${ev.total.toLocaleString()}`;
     } else if (ev.status === "log") {
       log(ev.text);
     } else if (ev.status === "done") {
-      setBusy(false);
-      $("#jobCard").hidden = true;
+      hideJob();
       const c = ev.counts || {};
       const parts = Object.entries(c).map(([k, v]) => `${v} ${k}`);
       toast(`${JOB_TITLE[ev.job] || "Job"} finished`, parts.join(" · ") || "Nothing to do");
@@ -292,6 +300,8 @@ window.onEvent = ev => {
       loadPacks(false);
       if (previewRow) { $("#modal").hidden = true; previewRow = null; }
     }
+  } else if (ev.kind === "track") {
+    updateRow(ev.row);
   } else if (ev.kind === "scan") {
     const btn = $("#btnScan");
     if (ev.status === "start") {
@@ -310,6 +320,23 @@ window.onEvent = ev => {
     }
   }
 };
+
+function updateRow(row) {
+  const i = S.tracks.findIndex(t => t.id === row.id);
+  if (i < 0) return;
+  S.tracks[i] = row;
+  const el = [...document.querySelectorAll("#tbody .row")].find(r => r.dataset.id === row.id);
+  if (el) {
+    const tmp = document.createElement("div");
+    tmp.innerHTML = rowHtml(row);
+    const fresh = tmp.firstElementChild;
+    fresh.classList.add("flash");
+    el.replaceWith(fresh);
+  }
+  const up = S.tracks.filter(x => x.state).length;
+  $("#sUp").textContent = up;
+  $("#sPending").textContent = S.tracks.length - up;
+}
 
 /* ---------- preview */
 async function openPreview(x) {
@@ -344,7 +371,7 @@ function highlight(t) {
   }).join("\n");
 }
 $("#mClose").onclick = $("#mCancel").onclick = () => { $("#modal").hidden = true; previewRow = null; };
-$("#mApply").onclick = () => { if (previewRow) startJob("apply", [previewRow.id]); };
+$("#mApply").onclick = () => { if (previewRow) startJob("apply", [previewRow.id], true); };
 $("#mOpen").onclick = async () => {
   if (previewRow && !(await api.open_config(previewRow.ac, previewRow.tid)))
     toast("No config file yet", "This track has no ext_config.ini until it's upgraded.");

@@ -3,7 +3,7 @@
 
 #define AppName "AC Track Upgrader"
 #ifndef AppVersion
-  #define AppVersion "2.4"
+  #define AppVersion "2.5"
 #endif
 #define AppExe "ACTrackUpgrader.exe"
 #define AppPublisher "Jcedwar61"

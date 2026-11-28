@@ -129,7 +129,7 @@ main { overflow: auto; position: relative; }
 .stat-s { color: var(--text3); font-size: 12px; }
 
 /* Job */
-.job { padding: 18px 20px; margin-bottom: 18px; border-color: rgba(46,229,157,.25);
+.job { padding: 16px 20px; margin: 0; border-color: rgba(46,229,157,.25);
   background: linear-gradient(180deg, rgba(46,229,157,.06), var(--surface)); }
 .job-top { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 14px; }
 .job-title { font-weight: 650; }
@@ -305,3 +305,16 @@ main { overflow: auto; position: relative; }
 .ok-line svg { width: 16px; height: 16px; }
 .bk { color: var(--text3); font-size: 12px; margin-top: 10px; }
 #cText { white-space: pre-line; }
+
+/* Job progress: pinned to the top of every page while a job runs */
+.jobbar { position: sticky; top: 0; z-index: 40; padding: 14px 36px 0; max-width: 1320px; margin: 0 auto;
+  background: linear-gradient(180deg, var(--bg) 70%, transparent); }
+.jobbar .job { box-shadow: 0 12px 30px rgba(0,0,0,.35); background: linear-gradient(180deg, #13241d, var(--surface)); }
+.job-top { justify-content: flex-start; }
+.job-title, .job-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* toolbar: never squash the filter buttons */
+.toolbar { flex-wrap: wrap; }
+.seg button { white-space: nowrap; }
+.bulk span { white-space: nowrap; }
+.row.flash { animation: flash 1.2s ease; }
+@keyframes flash { 0% { background: rgba(46,229,157,.14); } 100% { background: transparent; } }
