@@ -58,8 +58,11 @@ const label = u => (UPGRADE_LABEL[u.replace(/\(.*$/, "")] || ["spark", u])[1];
 
 let api = null;
 let S = { tracks: [], installs: [], busy: false, scanning: false };
-let filter = "all";
+const PREF = (() => { try { return JSON.parse(localStorage.getItem("prefs") || "{}"); } catch (e) { return {}; } })();
+const savePref = (k, v) => { PREF[k] = v; try { localStorage.setItem("prefs", JSON.stringify(PREF)); } catch (e) { /* ignore */ } };
+let filter = PREF.filter || "all";
 let selected = new Set();
+let anchor = null; // last clicked row, for Shift+click ranges
 let previewRow = null;
 let jobKind = null;
 
@@ -71,9 +74,22 @@ async function boot() {
   api = window.pywebview.api;
   $("#ver").textContent = await api.version();
   renderFeatures();
+  restorePrefs();
   await refresh();
   api.scan(false);
   loadPacks(true);
+  api.check_update().then(u => {
+    if (!u || !u.version) return;
+    $("#updTitle").textContent = `Version ${u.version} is available`;
+    $("#updCard").hidden = false;
+    $("#updCard").onclick = () => api.open_url(u.url);
+  });
+}
+
+function restorePrefs() {
+  $$("#seg button").forEach(x => x.classList.toggle("on", x.dataset.f === filter));
+  $("#sortSel").value = PREF.sort || "name";
+  if (PREF.page && $("#page-" + PREF.page)) go(PREF.page);
 }
 window.addEventListener("pywebviewready", boot);
 const bootTimer = setInterval(() => { boot(); if (booted) clearInterval(bootTimer); }, 150);
@@ -89,6 +105,7 @@ function go(page) {
   $$(".nav").forEach(b => b.classList.toggle("active", b.dataset.page === page));
   $$(".page").forEach(p => p.classList.toggle("active", p.id === "page-" + page));
   $("main").scrollTop = 0;
+  savePref("page", page);
   if (page === "packs") loadPacks(false);
 }
 
@@ -109,25 +126,64 @@ function render() {
   $("#ringFg").style.strokeDashoffset = 326.7 * (1 - pct / 100);
   $("#tracksSub").textContent = `${t.length} tracks across ${S.installs.length} ${S.installs.length === 1 ? "library" : "libraries"}`;
   setBusy(S.busy);
+  renderLibSel();
   renderTracks();
   renderLibs();
+  renderBanners();
 }
+
+function renderLibSel() {
+  const sel = $("#libSel");
+  const want = sel.value || PREF.lib || "";
+  sel.innerHTML = `<option value="">All libraries</option>` +
+    S.installs.map(l => `<option value="${esc(l.path)}">${esc(l.lib)} (${l.tracks})</option>`).join("");
+  sel.value = S.installs.some(l => l.path === want) ? want : "";
+  sel.hidden = S.installs.length < 2;
+}
+
+/* tracks that have never been through the upgrader: usually ones installed since the last run */
+function renderBanners() {
+  const waiting = S.tracks.filter(x => !x.seen);
+  const show = !S.busy && waiting.length > 0 && waiting.length < S.tracks.length;
+  const html = show ? `${svg("spark")}<div style="flex:1;min-width:0">
+      <div class="b-t">${waiting.length.toLocaleString()} new ${waiting.length === 1 ? "track hasn't" : "tracks haven't"} been upgraded yet</div>
+      <div class="b-s">${esc(waiting.slice(0, 3).map(x => x.name || x.tid).join(", "))}${waiting.length > 3 ? ` and ${(waiting.length - 3).toLocaleString()} more` : ""}</div></div>
+      <button class="btn primary sm" data-a="upnew">Upgrade ${waiting.length === 1 ? "it" : "them"}</button>` : "";
+  ["#newBanner", "#newBanner2"].forEach(id => { $(id).hidden = !show; $(id).innerHTML = html; });
+}
+["#newBanner", "#newBanner2"].forEach(id => $(id).addEventListener("click", e => {
+  if (e.target.closest("[data-a=upnew]")) startJob("apply", S.tracks.filter(x => !x.seen).map(x => x.id));
+}));
 
 function renderFeatures() {
   $("#features").innerHTML = FEATURES.map(([ic, t, s]) =>
     `<div class="feature"><div class="f-ic">${svg(ic)}</div><div><div class="f-t">${t}</div><div class="f-s">${s}</div></div></div>`).join("");
 }
 
+const display = x => x.name || x.tid;
 function visibleTracks() {
   const q = $("#q").value.trim().toLowerCase();
-  return S.tracks.filter(x => {
-    if (q && !x.tid.toLowerCase().includes(q)) return false;
+  const lib = $("#libSel").value;
+  const rows = S.tracks.filter(x => {
+    if (lib && x.ac !== lib) return false;
+    if (q && !x.tid.toLowerCase().includes(q) && !(x.name || "").toLowerCase().includes(q)) return false;
     if (filter === "up") return !!x.state;
     if (filter === "todo") return !x.state;
     if (filter === "new") return x.state === "new";
     return true;
   });
+  const sort = $("#sortSel").value;
+  const byName = (a, b) => display(a).localeCompare(display(b), undefined, { sensitivity: "base", numeric: true });
+  if (sort === "added") rows.sort((a, b) => (b.added - a.added) || byName(a, b));
+  else if (sort === "lib") rows.sort((a, b) => a.lib.localeCompare(b.lib) || byName(a, b));
+  else rows.sort(byName);
+  return rows;
 }
+const fmtDate = t => {
+  if (!t) return "";
+  const d = new Date(t * 1000);
+  return d.toLocaleDateString([], d.getFullYear() === new Date().getFullYear() ? { day: "numeric", month: "short" } : { month: "short", year: "numeric" });
+};
 
 function rowHtml(x) {
       const st = x.state === "new" ? `<span class="pill new">Built from scratch</span>`
@@ -138,7 +194,7 @@ function rowHtml(x) {
       const sel = selected.has(x.id);
       return `<div class="row${sel ? " sel" : ""}" data-id="${esc(x.id)}">
         <label class="chk"><input type="checkbox" ${sel ? "checked" : ""}><span></span></label>
-        <div style="min-width:0"><div class="t-name">${esc(x.tid)}</div><div class="t-lib">${esc(x.lib)}</div>${x.last ? `<div class="t-last">${esc(x.last)}</div>` : ""}</div>
+        <div style="min-width:0" title="${esc(x.tid)}"><div class="t-name">${esc(display(x))}</div><div class="t-lib">${x.name ? esc(x.tid) + " · " : ""}${esc(x.lib)}${$("#sortSel").value === "added" && x.added ? " · added " + esc(fmtDate(x.added)) : ""}</div>${x.last ? `<div class="t-last">${esc(x.last)}</div>` : ""}</div>
         <div>${st}</div>
         <div class="chips">${chips || `<span class="muted" style="font-size:12px">${x.config ? "Has its own config" : "No config yet"}</span>`}</div>
         <div class="acts">
@@ -187,9 +243,12 @@ function renderLibs() {
 
 /* ---------- table interactions */
 $("#q").addEventListener("input", renderTracks);
+$("#sortSel").addEventListener("change", e => { savePref("sort", e.target.value); renderTracks(); });
+$("#libSel").addEventListener("change", e => { savePref("lib", e.target.value); renderTracks(); });
 $$("#seg button").forEach(b => b.addEventListener("click", () => {
   $$("#seg button").forEach(x => x.classList.toggle("on", x === b));
   filter = b.dataset.f;
+  savePref("filter", filter);
   renderTracks();
 }));
 $("#chkAll").addEventListener("change", e => {
@@ -213,10 +272,93 @@ $("#tbody").addEventListener("click", e => {
   }
   if (e.target.closest(".chk") || e.target.closest(".row")) {
     if (e.target.tagName === "SPAN" && e.target.parentElement.classList.contains("chk")) return;
-    selected.has(id) ? selected.delete(id) : selected.add(id);
+    const vis = visibleTracks().map(r => r.id);
+    if (e.shiftKey && anchor && vis.includes(anchor)) {
+      const [a, b] = [vis.indexOf(anchor), vis.indexOf(id)].sort((p, q) => p - q);
+      const on = selected.has(anchor);
+      vis.slice(a, b + 1).forEach(v => on ? selected.add(v) : selected.delete(v));
+      window.getSelection().removeAllRanges();
+    } else {
+      selected.has(id) ? selected.delete(id) : selected.add(id);
+      anchor = id;
+    }
     renderTracks();
   }
 });
+
+/* ---------- right-click menu */
+const MI = {
+  eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg>',
+  folder: '<svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg>',
+  file: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  copy: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
+};
+let ctxActions = {};
+function openCtx(x, px, py) {
+  const many = selected.has(x.id) && selected.size > 1;
+  const sel = many ? S.tracks.filter(t => selected.has(t.id)) : [];
+  const items = many ? [
+    ["head", `${selected.size} tracks selected`],
+    ["upsel", svg("spark"), `Upgrade ${selected.size} tracks`, S.busy],
+    ["undosel", MI.undo, `Undo ${selected.size} tracks`, S.busy || !sel.some(t => t.state || t.community)],
+    ["hr"],
+    ["clear", MI.x, "Clear selection"],
+  ] : [
+    ["head", display(x)],
+    ["preview", MI.eye, "Preview upgrade"],
+    ["apply", svg("spark"), "Upgrade this track", S.busy],
+    ["undo", MI.undo, "Undo", S.busy || !(x.state || x.community)],
+    ["hr"],
+    ["folder", MI.folder, "Open track folder"],
+    ["config", MI.file, "Open config file", !x.config && !x.state],
+    ["copy", MI.copy, "Copy folder name"],
+  ];
+  ctxActions = {
+    upsel: () => startJob("apply", [...selected]),
+    undosel: () => startJob("revert", [...selected]),
+    clear: () => { selected.clear(); renderTracks(); },
+    preview: () => openPreview(x),
+    apply: () => startJob("apply", [x.id], true),
+    undo: () => startJob("revert", [x.id]),
+    folder: () => api.open_track(x.ac, x.tid),
+    config: async () => { if (!(await api.open_config(x.ac, x.tid))) toast("No config file yet", "This track has no ext_config.ini of its own."); },
+    copy: () => copyText(x.tid),
+  };
+  const m = $("#ctx");
+  m.innerHTML = items.map(([k, ic, t, dis]) => k === "hr" ? "<hr>" : k === "head" ? `<div class="ctx-h">${esc(ic)}</div>`
+    : `<button data-k="${k}" ${dis ? "disabled" : ""}>${ic}<span>${esc(t)}</span></button>`).join("");
+  m.hidden = false;
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(px, innerWidth - r.width - 8) + "px";
+  m.style.top = Math.min(py, innerHeight - r.height - 8) + "px";
+}
+const closeCtx = () => { $("#ctx").hidden = true; };
+$("#ctx").addEventListener("click", e => {
+  const b = e.target.closest("button[data-k]");
+  if (!b || b.disabled) return;
+  closeCtx();
+  ctxActions[b.dataset.k]();
+});
+$("#tbody").addEventListener("contextmenu", e => {
+  const row = e.target.closest(".row");
+  if (!row) return;
+  e.preventDefault();
+  openCtx(S.tracks.find(t => t.id === row.dataset.id), e.clientX, e.clientY);
+});
+document.addEventListener("contextmenu", e => { if (!e.target.closest("input, textarea, .code, .lib-path")) e.preventDefault(); });
+document.addEventListener("mousedown", e => { if (!e.target.closest("#ctx")) closeCtx(); });
+$("main").addEventListener("scroll", closeCtx, true);
+window.addEventListener("blur", closeCtx);
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); }
+  catch (e) {
+    const ta = document.createElement("textarea"); ta.value = t; document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); ta.remove();
+  }
+  toast("Copied", t);
+}
 $("#tbody").addEventListener("dblclick", e => {
   const row = e.target.closest(".row");
   if (row) openPreview(S.tracks.find(t => t.id === row.dataset.id));
@@ -249,7 +391,12 @@ $("#btnUndoAll").onclick = () => {
   if (!ids.length) { toast("Nothing to undo", "No track has been upgraded by this app."); return; }
   startJob("revert", ids);
 };
-$("#btnStop").onclick = () => api.stop();
+$("#btnStop").onclick = () => { api.stop(); stopping(false); };
+function stopping(closing) {
+  $("#jobTitle").textContent = "Stopping…";
+  $("#jobSub").textContent = closing ? "Finishing the current step, then the app closes" : "Finishing the current step";
+  $("#btnStop").disabled = true;
+}
 $("#btnClearLog").onclick = () => { $("#log").innerHTML = `<div class="empty-log">Nothing yet.</div>`; };
 
 async function startJob(kind, ids, force = false) {
@@ -266,6 +413,7 @@ async function startJob(kind, ids, force = false) {
 
 function showJob(title, sub) {
   setBusy(true);
+  $("#btnStop").disabled = false;
   $("#jobCard").hidden = false;
   $("#jobTitle").textContent = title;
   $("#jobSub").textContent = sub;
@@ -275,6 +423,7 @@ function hideJob() { setBusy(false); $("#jobCard").hidden = true; }
 
 function setBusy(b) {
   S.busy = b;
+  if (b) ["#newBanner", "#newBanner2"].forEach(id => { $(id).hidden = true; });
   ["#btnUpgradeAll", "#btnUpgradeAll2", "#btnUndoAll", "#btnCommunity", "#btnSelUp", "#btnSelUndo"].forEach(s => $(s).disabled = b);
   if (!b) $("#jobCard").hidden = true;
 }
@@ -286,8 +435,11 @@ window.onEvent = ev => {
       jobKind = ev.job;
       showJob(JOB_TITLE[ev.job] || "Working", `0 of ${ev.total}`);
     } else if (ev.status === "progress") {
+      if ($("#btnStop").disabled) return;
       $("#jobBar").style.width = (ev.total ? ev.done / ev.total * 100 : 100) + "%";
       $("#jobSub").textContent = ev.track ? `${(ev.done + 1).toLocaleString()} of ${ev.total.toLocaleString()} · ${ev.track}` : `${ev.done.toLocaleString()} of ${ev.total.toLocaleString()}`;
+    } else if (ev.status === "stopping") {
+      stopping(ev.closing);
     } else if (ev.status === "log") {
       log(ev.text);
     } else if (ev.status === "done") {
@@ -406,9 +558,28 @@ function log(html, raw = false) {
   box.scrollTop = box.scrollHeight;
   while (box.children.length > 400) box.firstChild.remove();
 }
+const PAGES = ["overview", "tracks", "packs", "libraries", "about"];
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") { $("#modal").hidden = true; $("#confirm").hidden = true; previewRow = null; }
-  if (e.key === "f" && e.ctrlKey) { e.preventDefault(); go("tracks"); $("#q").focus(); }
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName);
+  if (e.key === "Escape") {
+    if (!$("#ctx").hidden) { closeCtx(); return; }
+    if (!$("#modal").hidden || !$("#confirm").hidden) {
+      if (!$("#confirm").hidden) $("#cNo").click();
+      $("#modal").hidden = true; previewRow = null; return;
+    }
+    if (typing && $("#q").value) { $("#q").value = ""; renderTracks(); return; }
+    if (selected.size) { selected.clear(); renderTracks(); }
+    return;
+  }
+  if (!e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "f") { e.preventDefault(); go("tracks"); $("#q").focus(); $("#q").select(); }
+  else if (/^[1-5]$/.test(k)) { e.preventDefault(); go(PAGES[+k - 1]); }
+  else if (k === "a" && !typing && $("#page-tracks").classList.contains("active")) {
+    e.preventDefault();
+    visibleTracks().forEach(x => selected.add(x.id));
+    renderTracks();
+  }
 });
 
 /* ---------- graphics packs */

@@ -62,6 +62,16 @@ It can bring an older install up to the best version already on your PC. It copi
 
 Steam libraries are checked every time the app starts. Every fixed drive is scanned once a week, and whenever you click **Scan PC**.
 
+## Finding your way around
+
+- **Track names:** tracks are listed by their real names, from each track's `ui_track.json`, with the folder name underneath. Search matches either.
+- **Sort and filter:** sort by name, recently added or library, and show one library at a time. The app remembers your page, filter and sort.
+- **New tracks:** tracks installed since the last run are listed in a banner with an **Upgrade them** button, so you don't need **Upgrade all**.
+- **Right-click a track** to preview, upgrade, undo, open its folder or config file, or copy its folder name. With several tracks selected, the menu acts on all of them.
+- **Keyboard and mouse:** Ctrl+F searches, Ctrl+1–5 switches pages, Ctrl+A selects every listed track, Shift+click selects a range, and Esc closes menus or clears the selection.
+- **While a job runs:** progress shows in the window title and on the taskbar button, which flashes when the job finishes while you're in another window. Closing the app asks first, then stops after the current track and closes by itself.
+- **Updates:** the sidebar says when a newer version is published on GitHub.
+
 ## Command line
 
 ```powershell

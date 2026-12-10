@@ -24,6 +24,13 @@
       <button class="nav" data-page="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>About</button>
     </nav>
     <div class="side-foot">
+      <button class="side-card upd" id="updCard" hidden>
+        <div class="upd-ic"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></div>
+        <div>
+          <div class="side-card-t" id="updTitle">Update available</div>
+          <div class="side-card-s">Click to download the new version.</div>
+        </div>
+      </button>
       <div class="side-card">
         <div class="pulse"></div>
         <div>
@@ -73,6 +80,7 @@
         </div>
       </div>
 
+      <div class="banner" id="newBanner2" hidden></div>
       <div class="stats">
         <div class="stat"><div class="stat-k">Tracks</div><div class="stat-v" id="sTracks">–</div><div class="stat-s" id="sLibs">–</div></div>
         <div class="stat"><div class="stat-k">Upgraded</div><div class="stat-v accent" id="sUp">–</div><div class="stat-s">with modern graphics</div></div>
@@ -107,6 +115,12 @@
       </header>
       <div class="toolbar">
         <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="q" placeholder="Search tracks" spellcheck="false"></div>
+        <select class="dd" id="libSel" title="Library"><option value="">All libraries</option></select>
+        <select class="dd" id="sortSel" title="Sort">
+          <option value="name">Name A–Z</option>
+          <option value="added">Recently added</option>
+          <option value="lib">Library</option>
+        </select>
         <div class="seg" id="seg">
           <button class="on" data-f="all">All</button>
           <button data-f="up">Upgraded</button>
@@ -121,6 +135,7 @@
           <button class="btn subtle sm" id="btnSelClear">Clear</button>
         </div>
       </div>
+      <div class="banner" id="newBanner" hidden></div>
       <div class="table card">
         <div class="thead">
           <label class="chk"><input type="checkbox" id="chkAll"><span></span></label>
@@ -184,6 +199,12 @@
           <p>Run it again after installing new tracks. The block is replaced, never stacked.</p>
         </div>
         <div class="card about">
+          <h3>Keyboard &amp; mouse</h3>
+          <p class="keys"><kbd>Ctrl</kbd>+<kbd>F</kbd> search tracks · <kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>5</kbd> switch pages ·
+            <kbd>Ctrl</kbd>+<kbd>A</kbd> select every listed track · <kbd>Shift</kbd>+click select a range ·
+            <kbd>Esc</kbd> close or clear the selection · double-click a track to preview it · right-click a track for more.</p>
+        </div>
+        <div class="card about">
           <h3>Requires Custom Shaders Patch</h3>
           <p>The upgrades are CSP features. Install or update CSP in Content Manager under Settings → Custom Shaders Patch.</p>
         </div>
@@ -226,6 +247,7 @@
   </div>
 </div>
 
+<div class="ctx" id="ctx" hidden></div>
 <div class="toasts" id="toasts"></div>
 <script src="app.js"></script>
 </body>

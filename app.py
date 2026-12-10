@@ -12,7 +12,7 @@ import packs
 import upgrade as up
 
 APP = "AC Track Upgrader"
-VERSION = "2.5"
+VERSION = "2.6"
 DATA_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "ACTrackUpgrader")
 SETTINGS = os.path.join(DATA_DIR, "settings.json")
 
@@ -146,6 +146,108 @@ def library_label(ac):
     return re.split(r"\\steamapps\\", ac, flags=re.I)[0]
 
 
+NAME_RE = re.compile(r'"name"\s*:\s*"((?:[^"\\]|\\.)*)"')
+
+
+def track_meta(ac, tid):
+    """(display name from the track's ui_track.json, folder creation time)."""
+    tdir = os.path.join(ac, "content", "tracks", tid)
+    ui = os.path.join(tdir, "ui")
+    cands = [os.path.join(ui, "ui_track.json")]
+    try:
+        cands += [os.path.join(ui, d, "ui_track.json") for d in sorted(os.listdir(ui), key=str.lower)
+                  if "." not in d]
+    except OSError:
+        pass
+    name = ""
+    for c in cands:
+        try:
+            with open(c, "rb") as f:
+                raw = f.read(65536).decode("utf-8-sig", "replace")
+        except OSError:
+            continue
+        m = NAME_RE.search(raw)
+        if m:
+            try:
+                name = json.loads('"%s"' % m.group(1))
+            except ValueError:
+                name = m.group(1)
+            name = " ".join(name.split())
+            break
+    try:
+        added = os.stat(tdir).st_ctime
+    except OSError:
+        added = 0
+    return name, added
+
+
+# ---------------------------------------------------------------- window chrome
+
+def _taskbar(hwnd, state, pct=None):
+    """Taskbar button progress (ITaskbarList3). state: 0 off, 2 normal."""
+    import ctypes
+    import uuid
+    from ctypes import POINTER, WINFUNCTYPE, byref, c_int, c_ulonglong, c_void_p, wintypes
+    ole = ctypes.windll.ole32
+    ole.CoInitializeEx(None, 2)
+    clsid = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID("56FDF344-FD6D-11d0-958A-006097C9A090").bytes_le)
+    iid = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID("EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF").bytes_le)
+    p = c_void_p()
+    if ole.CoCreateInstance(byref(clsid), None, 1, byref(iid), byref(p)) != 0 or not p.value:
+        return
+    vt = ctypes.cast(p, POINTER(POINTER(c_void_p))).contents
+    hr = ctypes.c_long
+    try:
+        WINFUNCTYPE(hr, c_void_p)(vt[3])(p)  # HrInit
+        if pct is not None:
+            WINFUNCTYPE(hr, c_void_p, wintypes.HWND, c_ulonglong, c_ulonglong)(vt[9])(p, hwnd, int(pct), 100)
+        WINFUNCTYPE(hr, c_void_p, wintypes.HWND, c_int)(vt[10])(p, hwnd, state)
+    finally:
+        WINFUNCTYPE(ctypes.c_ulong, c_void_p)(vt[2])(p)  # Release
+
+
+def _flash(hwnd):
+    """Flash the taskbar button until the window is focused (only if it isn't)."""
+    import ctypes
+    from ctypes import wintypes
+    u = ctypes.windll.user32
+    if not hwnd or u.GetForegroundWindow() == hwnd:
+        return
+
+    class FLASHWINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.DWORD),
+                    ("uCount", wintypes.UINT), ("dwTimeout", wintypes.DWORD)]
+    fi = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, 3 | 12, 0, 0)  # FLASHW_ALL | FLASHW_TIMERNOFG
+    u.FlashWindowEx(ctypes.byref(fi))
+
+
+REPO = "Jcedwar61/ac-track-upgrader"
+
+
+def latest_release():
+    """(version, page url) of the newest published release, or (None, None)."""
+    import urllib.request
+    try:
+        req = urllib.request.Request("https://api.github.com/repos/%s/releases/latest" % REPO,
+                                     headers={"User-Agent": "ac-track-upgrader",
+                                              "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            d = json.load(r)
+        return d.get("tag_name", "").lstrip("vV") or None, d.get("html_url")
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+def newer(a, b):
+    """True if version string a is newer than b."""
+    def parts(v):
+        p = [int(x) for x in re.findall(r"\d+", v or "")]
+        while p and p[-1] == 0:
+            p.pop()
+        return p
+    return parts(a) > parts(b)
+
+
 # ---------------------------------------------------------------- API for the UI
 
 class Api:
@@ -161,10 +263,17 @@ class Api:
         self._cancel = threading.Event()
         self._last = {}
         self._online = {}
+        self._meta = {}
+        self._hwnd = 0
+        self._pct = None
+        self._closing = False
+        self._update = None
         save_settings(installs=self._installs)
 
     # -- events to the page
     def _emit(self, kind, **data):
+        if kind == "job":
+            self._chrome(data)
         if self._window:
             payload = json.dumps(dict(kind=kind, **data))
             try:
@@ -172,19 +281,83 @@ class Api:
             except Exception:  # noqa: BLE001
                 pass
 
+    def _chrome(self, ev):
+        """Job progress in the window title and on the taskbar button."""
+        try:
+            st = ev.get("status")
+            if st == "progress" and ev.get("total"):
+                pct = int(ev.get("done", 0) * 100 / ev["total"])
+                if pct != self._pct:
+                    self._pct = pct
+                    self._window.set_title("%d%% · %s" % (pct, APP))
+                    _taskbar(self._hwnd, 2, max(pct, 1))
+            elif st == "done":
+                self._pct = None
+                self._window.set_title(APP)
+                _taskbar(self._hwnd, 0)
+                _flash(self._hwnd)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _on_closing(self):
+        """Closing while a job runs: offer to stop it safely first. The window
+        stays open (and responsive) until the job has stopped, then closes."""
+        if self._closing == "now":
+            return True
+        if self._closing:
+            return False  # already stopping; the window closes when the job ends
+        if not self._busy:
+            return True
+        import ctypes
+        r = ctypes.windll.user32.MessageBoxW(
+            self._hwnd, "A job is still running.\n\nStop it and close? Finished tracks are kept, "
+            "and a graphics pack update that is stopped is rolled back.", APP, 0x4 | 0x30 | 0x100)
+        if r != 6:  # IDYES
+            return False
+        self._closing = True
+        self._cancel.set()
+
+        def close_when_stopped():  # off the window's thread: it may call into the page
+            self._emit("job", status="stopping", closing=True)
+            end = time.time() + 600
+            while self._busy and time.time() < end:
+                time.sleep(0.1)
+            self._closing = "now"
+            self._window.destroy()
+        threading.Thread(target=close_when_stopped, daemon=True).start()
+        return False
+
     # -- reads
     def version(self):
         return VERSION
 
-    def _track_row(self, ac, t, community=None):
+    def check_update(self):
+        """{"version", "url"} if a newer release is published, else {}."""
+        if self._update is None:
+            v, url = latest_release()
+            self._update = {"version": v, "url": url} if v and url and newer(v, VERSION) else {}
+        return self._update
+
+    def _meta_for(self, ac, t):
+        key = ac + "|" + t
+        m = self._meta.get(key)
+        if m is None:
+            m = self._meta[key] = track_meta(ac, t)
+        return m
+
+    def _track_row(self, ac, t, community=None, seen=None):
         st = up.track_state(ac, t)
         has_cfg = up.has_any_config(ac, t)
         if st == "new" and has_cfg:
             st = "upgraded"  # CSP's own config exists; we only added a local file
         if community is None:
             community = up._load_community(ac)
+        if seen is None:
+            seen = t in up.load_fingerprints(ac)
+        name, added = self._meta_for(ac, t)
         return {
             "id": ac + "|" + t, "ac": ac, "tid": t, "lib": library_label(ac),
+            "name": name, "added": added, "seen": bool(seen),
             "config": has_cfg, "state": st,
             "upgrades": up.applied_summary(ac, t) if st else [],
             "community": t in community,
@@ -195,8 +368,9 @@ class Api:
         tracks = []
         for ac in self._installs:
             community = up._load_community(ac)
+            fps = up.load_fingerprints(ac)
             for t in up.list_tracks(ac):
-                tracks.append(self._track_row(ac, t, community))
+                tracks.append(self._track_row(ac, t, community, t in fps))
         installs = [{"path": p, "lib": library_label(p),
                      "tracks": sum(1 for x in tracks if x["ac"] == p),
                      "upgraded": sum(1 for x in tracks if x["ac"] == p and x["state"])}
@@ -332,7 +506,8 @@ class Api:
                     self._last[ac + "|" + tid] = msg
                     self._emit("job", status="log", text="%s: %s" % (tid, msg))
                     try:
-                        self._emit("track", row=self._track_row(ac, tid))
+                        self._emit("track", row=self._track_row(
+                            ac, tid, seen=(tid in cache) if cache is not None else None))
                     except Exception:  # noqa: BLE001
                         pass
                 if cache is not None and i % 25 == 24:
@@ -426,7 +601,8 @@ class Api:
         return True
 
     def open_url(self, url):
-        if url.startswith(("https://acstuff.club/", "https://www.patreon.com/", "https://www.overtake.gg/")):
+        if url.startswith(("https://acstuff.club/", "https://www.patreon.com/", "https://www.overtake.gg/",
+                           "https://github.com/%s/" % REPO)):
             os.startfile(url)
             return True
         return False
@@ -448,6 +624,10 @@ class Api:
     def open_track(self, ac, tid):
         return self.open_folder(os.path.join(ac, "content", "tracks", tid))
 
+    def rescan_names(self):
+        self._meta.clear()
+        return True
+
 
 def main():
     try:
@@ -460,6 +640,7 @@ def main():
                                 width=1320, height=860, min_size=(1040, 680),
                                 background_color="#0B0D12")
     api._window = win
+    win.events.closing += api._on_closing
 
     def dark_titlebar():
         """Dark caption to match the app; retried until the native window exists."""
@@ -475,6 +656,7 @@ def main():
                 u.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
             if not hwnd or owner.value != pid or not u.IsWindowVisible(hwnd):
                 continue
+            api._hwnd = hwnd
             v = ctypes.c_int(1)
             dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(v), 4)
             color = ctypes.c_int(0x00110C0A)  # caption colour, BGR of #0A0C11

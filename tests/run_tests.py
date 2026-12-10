@@ -167,6 +167,31 @@ def unchanged_tracks_are_skipped_changed_ones_are_not():
         assert not u.apply(ac, "t1", cache=cache, force=True).get("skipped")
 
 
+# ---------------------------------------------------------------- app helpers
+
+@test
+def track_names_come_from_ui_json():
+    import app
+    with Tmp() as ac:
+        t = os.path.join(ac, "content", "tracks")
+        os.makedirs(os.path.join(t, "one", "ui"))
+        with open(os.path.join(t, "one", "ui", "ui_track.json"), "wb") as f:  # UTF-8 with BOM, like many mods
+            f.write('﻿{"name": "Caf\\u00e9  Ring", "x": 1}'.encode("utf-8"))
+        write(os.path.join(t, "two", "ui", "layout_gp", "ui_track.json"), '{"description": "a", "name": "Two GP"}')
+        os.makedirs(os.path.join(t, "three", "ui"))
+        assert app.track_meta(ac, "one")[0] == "Café Ring"
+        assert app.track_meta(ac, "two")[0] == "Two GP"
+        assert app.track_meta(ac, "three")[0] == ""
+        assert app.track_meta(ac, "three")[1] > 0
+
+
+@test
+def version_compare():
+    import app
+    assert app.newer("2.6", "2.5") and app.newer("2.10", "2.9")
+    assert not app.newer("2.5.0", "2.5") and not app.newer("2.4", "2.5") and not app.newer(None, "2.5")
+
+
 # ---------------------------------------------------------------- graphics packs
 
 def make_ac(root, name, csp, build, pure, extra):
